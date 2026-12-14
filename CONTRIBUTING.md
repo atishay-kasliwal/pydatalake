@@ -87,10 +87,13 @@ tagged and published to PyPI by a maintainer; you do not need to do anything fur
 1. Run the **Prepare release** workflow from the Actions tab. It picks the next version from the
    merged PR titles, updates `version` in `pyproject.toml`, adds the new section to
    `CHANGELOG.md` with git-cliff, and opens a PR. Pass a version to override the one it picks.
-2. Review the PR, fix the wording of any entry there, and merge it.
-3. Straight away, publish a GitHub Release with the tag `vX.Y.Z` on that merge commit, using the
-   notes from the PR description. The **Release** workflow then builds and uploads to PyPI.
-   Anything merged between steps 2 and 3 would ship without a changelog entry.
+2. Review the PR and fix the wording of any entry there. The PR description becomes the release
+   notes, so keep it in step with `CHANGELOG.md`.
+3. Merge it. The **Release** workflow then builds, uploads to PyPI, and creates the `vX.Y.Z` tag
+   and GitHub Release on the merge commit. Merging publishes; a PyPI version cannot be replaced.
+
+If the build fails after the merge, re-run the failed jobs. If it needs a code fix, merge the fix
+and publish a GitHub Release with the tag `vX.Y.Z` by hand; that also triggers the upload.
 
 ## Contact Information
 

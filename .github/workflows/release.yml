@@ -3,22 +3,26 @@ name: Release
 # Publishes pydatalake to PyPI using Trusted Publishing (OIDC): no API tokens
 # are stored in the repo.
 #
-#   * Publishing a GitHub Release (tag vX.Y.Z)  -> build, verify, upload to PyPI,
-#                                                  attach the dist files to the release.
+#   * Merging a release PR (branch release/vX.Y.Z, opened by the "Prepare release"
+#     workflow) -> build, verify, upload to PyPI, then create the vX.Y.Z tag and
+#     GitHub Release on the merge commit with the dist files attached.
+#   * Publishing a GitHub Release by hand (tag vX.Y.Z) -> build, verify, upload to
+#     PyPI, attach the dist files to the release.
 #   * Manual run (Actions tab, workflow_dispatch) -> build, verify, upload to TestPyPI
-#                                                  (a dry run; never touches real PyPI).
+#     (a dry run; never touches real PyPI).
 #
-# Before tagging, run the "Prepare release" workflow and merge its PR: it bumps
-# `version` in pyproject.toml and adds the CHANGELOG.md section. The build fails if the
-# tag doesn't match the version.
+# The build fails if the tag doesn't match `version` in pyproject.toml.
 #
 # One-time setup (re-create from these values if ever lost):
-#   * GitHub, Settings -> Environments: `pypi` and `testpypi` (required reviewers on
-#     `pypi` gate every real upload).
+#   * GitHub, Settings -> Environments: `pypi` and `testpypi`. Add required reviewers
+#     to `pypi` to put an approval step before every real upload.
 #   * PyPI and TestPyPI, Publishing -> trusted publisher: owner `intuit`, repository
 #     `pydatalake`, workflow `release.yml`, environment `pypi` / `testpypi` respectively.
 
 on:
+  pull_request:
+    types: [closed]
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -28,14 +32,25 @@ permissions:
 
 # Never run two publishes for the same ref at once, and never cancel one midway.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
+    # Of all closed PRs, only a merged release PR from this repo starts a release.
+    if: >-
+      github.event_name != 'pull_request' || (
+        github.event.pull_request.merged
+        && startsWith(github.event.pull_request.head.ref, 'release/v')
+        && github.event.pull_request.head.repo.full_name == github.repository
+      )
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: false
@@ -53,16 +68,20 @@ jobs:
       # A release tag must name the version being shipped: v0.2.0 <-> version = "0.2.0".
       # Catches a forgotten pyproject bump before anything reaches PyPI.
       - name: Check tag matches pyproject version
-        if: github.event_name == 'release'
+        id: tag
+        if: github.event_name != 'workflow_dispatch'
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
+          TAG="${RELEASE_TAG:-${HEAD_REF#release/}}"
           version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           echo "tag=${TAG} pyproject=${version}"
           if [ "${TAG#v}" != "${version}" ]; then
             echo "::error::Release tag '${TAG}' does not match pyproject.toml version '${version}'. Expected tag 'v${version}'."
             exit 1
           fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Build
         run: |
@@ -116,7 +135,9 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    if: github.event_name == 'release' && github.repository == 'intuit/pydatalake'
+    if: >-
+      (github.event_name == 'release' || github.event_name == 'pull_request')
+      && github.repository == 'intuit/pydatalake'
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -131,20 +152,31 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
 
-  release-assets:
-    name: Attach dist to GitHub Release
-    if: github.event_name == 'release'
-    needs: publish-pypi
+  github-release:
+    name: Create or update the GitHub Release
+    needs: [build, publish-pypi]
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # upload release assets
+      contents: write   # create the tag and release, upload assets
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
-      - name: Upload to release
+      # A release created with GITHUB_TOKEN does not trigger `release` workflows,
+      # so this cannot start a second publish.
+      - name: Create the release, or attach dist to an existing one
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          NOTES: ${{ github.event.pull_request.body }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" dist/* --target "$MERGE_SHA" --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi
