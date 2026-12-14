@@ -1,0 +1,26 @@
+name: PR title
+
+# PRs are squash-merged and the title becomes the changelog entry (see cliff.toml),
+# so it must be a conventional commit. Keep the types in step with the table in
+# CONTRIBUTING.md.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title is a conventional commit
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|refactor|perf|docs|ci|test|chore|build|style|revert)(\([a-z0-9_./-]+\))?!?: [^ ].*$'
+          if ! [[ "${TITLE}" =~ ${pattern} ]]; then
+            echo "::error::PR title '${TITLE}' is not a conventional commit, e.g. 'feat: add X' or 'fix(cli)!: change Y'. See CONTRIBUTING.md."
+            exit 1
+          fi

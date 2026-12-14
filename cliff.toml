@@ -43,8 +43,6 @@ filter_commits = true
 sort_commits = "oldest"
 commit_preprocessors = [
     # Merged as a plain `feat:`, but it changed the `credential_refresher` call signature.
-    # Remove once 0.2.0 is tagged.
-    { pattern = '^feat: use proper args for creds', replace = "feat!: call `credential_refresher` with the keyword arguments `aws_profile`, `aws_account_id` and `aws_role`; existing refreshers must be updated" },
     # Link the PR number that squash merges append to the title.
     { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/intuit/pydatalake/pull/${1}))" },
 ]
