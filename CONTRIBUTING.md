@@ -75,7 +75,7 @@ The team that owns this repo is expected to practice the following:
    | `docs:` | Documentation |
    | `ci:`, `test:`, `chore:`, `build:`, `style:` | not listed |
 
-   Mark a breaking change with `!`, e.g. `feat!: rename DataFetcher.fetch`. Do not add a `CHANGELOG.md` entry; it is generated at release time.
+   Mark a breaking change with `!`, e.g. `feat!: rename DataFetcher.fetch`. Do not add a `CHANGELOG.md` entry; it is generated at release time. CI checks the title format.
 
 ## After Contribution is Merged
 
